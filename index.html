@@ -508,13 +508,15 @@ onmessage = async ({ data }) => {
 <script>
 const $ = id => document.getElementById(id);
 const drop = $("drop"), input = $("file"), status = $("status"), fill = $("fill");
-let busy = false, ready = false, t0 = 0, timer = 0, outName = "comic.xtch";
+let busy = false, ready = false, t0 = 0, outName = "comic.xtch";
 
 const worker = new Worker(URL.createObjectURL(new Blob([$("worker-src").textContent], { type: "text/javascript" })));
 worker.postMessage({ type: "boot", core: $("core").textContent });
 
 const say = (msg, err) => { status.textContent = msg; status.classList.toggle("err", !!err); };
 const fmt = s => s < 60 ? s.toFixed(0) + "s" : Math.floor(s / 60) + "m " + String(Math.round(s % 60)).padStart(2, "0") + "s";
+const resetProgress = () => { fill.style.width = "0"; $("count").textContent = ""; $("time").textContent = ""; };
+const endJob = () => { busy = false; drop.classList.remove("busy"); };
 
 worker.onmessage = ({ data }) => {
   if (data.type === "ready") { ready = true; if (!busy) say("Ready. Drop a comic."); }
@@ -526,34 +528,33 @@ worker.onmessage = ({ data }) => {
     $("time").textContent = data.i < data.n ? `~${fmt(el / data.i * (data.n - data.i))} left` : "";
   }
   else if (data.type === "done") {
-    clearInterval(timer);
     const el = (performance.now() - t0) / 1000;
     const blob = new Blob([data.out], { type: "application/octet-stream" });
     const a = $("dl"); a.href = URL.createObjectURL(blob); a.download = outName;
     a.textContent = `Download ${outName} (${(blob.size / 1048576).toFixed(1)} MB)`;
     say(`Done in ${fmt(el)}.`); $("time").textContent = "";
     $("done").style.display = "block"; openViewer(data.out, outName);
-    busy = false; drop.classList.remove("busy");
+    endJob();
   }
   else if (data.type === "error") {
-    clearInterval(timer); say(data.msg || "Something went wrong.", true);
-    busy = false; drop.classList.remove("busy");
+    say(data.msg || "Something went wrong.", true);
+    endJob();
   }
 };
 let engineFailed = false;
-worker.onerror = e => { engineFailed = true; say("The converter failed to load. Check your connection and reload. (Previewing .xtch files still works.)", true); };
+worker.onerror = () => { engineFailed = true; say("The converter failed to load. Check your connection and reload. (Previewing .xtch files still works.)", true); };
 
 function start(file) {
   if (busy || !file) return;  // busy = a conversion is running
   if (/\.xtch$/i.test(file.name)) {
-    $("done").style.display = "none"; fill.style.width = "0"; $("count").textContent = ""; $("time").textContent = "";
+    $("done").style.display = "none"; resetProgress();
     file.arrayBuffer().then(buf => { say(`Previewing ${file.name}.`); openViewer(new Uint8Array(buf), file.name); });
     return;
   }
   if (!/\.(cbz|zip)$/i.test(file.name)) { say("That's not a .cbz or .xtch. (CBR/RAR isn't supported yet.)", true); return; }
   if (!ready) { say(engineFailed ? "The converter couldn't load, so conversion is unavailable. Reload to try again." : "The converter is still loading. Try again in a moment.", true); return; }
   busy = true; drop.classList.add("busy"); $("done").style.display = "none"; $("viewer").style.display = "none";
-  fill.style.width = "0"; $("count").textContent = ""; $("time").textContent = "";
+  resetProgress();
   const clear = document.querySelector("input[name=style]:checked").value === "clear";
   outName = (file.name.replace(/\.[^.]+$/, "").replace(/[^\w\-. ]+/g, "").trim() || "comic") + (clear ? "-clear" : "") + ".xtch";
   say("Reading file…"); t0 = performance.now();
@@ -623,7 +624,6 @@ function decodeXth(bytes, page) {
   }
   return out;
 }
-
 
 // ---- previewer UI
 const vw = { bytes: null, pages: [], i: 0 };
