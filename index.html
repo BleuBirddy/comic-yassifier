@@ -140,10 +140,8 @@ def prep(img):
 
 def _find_blobs(small, thr):
     h, w = small.shape
-    lab, n = ndimage.label(small > thr)
+    lab = ndimage.label(small > thr)[0]
     out = []
-    if not n:
-        return out
     page = h * w
     for i, sl in enumerate(ndimage.find_objects(lab), start=1):
         ys, xs = sl
@@ -228,14 +226,18 @@ def enlarge_bubbles(g, factor=1.4):
         if spot is None:
             continue
         placed.append(spot)
-        plan.append((x0, y0, m, spot))
+        px, py, px2, py2 = spot
+        plan.append((x0, y0, m, (px, py, px2 - px, py2 - py)))
+    return _paste_bubbles(g, plan, ds)
 
+
+def _paste_bubbles(g, plan, ds):
+    """Paste each bubble (mask m at 1/ds scale, top-left x0, y0) scaled into its (px, py, w, h) spot."""
     res = g.copy()
-    for x0, y0, m, (px, py, px2, py2) in plan:
+    for x0, y0, m, (px, py, w, h) in plan:
         mask = Image.fromarray((m * 255).astype(np.uint8)).resize((m.shape[1] * ds, m.shape[0] * ds), Image.NEAREST)
         crop = g.crop((x0, y0, x0 + mask.width, y0 + mask.height))
-        size = (px2 - px, py2 - py)
-        res.paste(crop.resize(size, Image.LANCZOS), (px, py), mask.resize(size, Image.LANCZOS))
+        res.paste(crop.resize((w, h), Image.LANCZOS), (px, py), mask.resize((w, h), Image.LANCZOS))
     return res
 
 
@@ -281,11 +283,11 @@ def enlarge_bubbles_clear(g, factor=1.7):
         own[sy:sy + mh, sx:sx + mw] = m
         foreign = letters & ~ndimage.binary_dilation(own, iterations=2)
         f = min(factor, sw / mw, sh / mh)
+        cx, cy = sx + mw / 2, sy + mh / 2
         spot = None
         while f > 1.04 and spot is None:
             nw, nh = int(mw * f), int(mh * f)
             big = np.array(Image.fromarray(m.astype(np.uint8) * 255).resize((nw, nh), Image.NEAREST)) > 127
-            cx, cy = sx + mw / 2, sy + mh / 2
             for ax, ay in ((cx - nw / 2, cy - nh / 2), (sx, sy), (sx + mw - nw, sy), (sx, sy + mh - nh),
                            (sx + mw - nw, sy + mh - nh), (cx - nw / 2, sy), (cx - nw / 2, sy + mh - nh),
                            (sx, cy - nh / 2), (sx + mw - nw, cy - nh / 2)):
@@ -304,12 +306,7 @@ def enlarge_bubbles_clear(g, factor=1.7):
                 f -= 0.05
         if spot:
             plan.append((x0, y0, m, spot))
-    res = g.copy()
-    for x0, y0, m, (px, py, nw, nh) in plan:
-        mask = Image.fromarray((m * 255).astype(np.uint8)).resize((m.shape[1] * ds, m.shape[0] * ds), Image.NEAREST)
-        crop = g.crop((x0, y0, x0 + mask.width, y0 + mask.height))
-        res.paste(crop.resize((nw, nh), Image.LANCZOS), (px, py), mask.resize((nw, nh), Image.LANCZOS))
-    return res
+    return _paste_bubbles(g, plan, ds)
 
 
 def lighten_art(screen, amount):
